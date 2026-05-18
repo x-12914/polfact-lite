@@ -47,6 +47,12 @@ export function LiveASR() {
     { code: 'pcm-NG', name: 'Nigerian Pidgin' },
   ];
 
+  // Keep selectedPOI updated in a ref to avoid stale closures in Web Speech API event handlers
+  const selectedPOIRef = useRef<number | ''>('');
+  useEffect(() => {
+    selectedPOIRef.current = selectedPOI;
+  }, [selectedPOI]);
+
   // Check browser SpeechRecognition support and load POIs
   useEffect(() => {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
@@ -213,7 +219,12 @@ export function LiveASR() {
       }
       
       if (finalStr) {
+        const sentence = finalStr.trim();
         setTranscript(prev => (prev + ' ' + finalStr).trim());
+        
+        if (sentence.split(/\s+/).length >= 5) {
+          triggerAutoVerification(sentence);
+        }
       }
       setInterimTranscript(interimStr);
     };
@@ -318,6 +329,23 @@ export function LiveASR() {
     setInterimTranscript('');
     setAnalysisResult(null);
     setExtractedClaims([]);
+  };
+
+  const triggerAutoVerification = async (sentence: string) => {
+    const activePOI = selectedPOIRef.current;
+    if (!activePOI) return;
+
+    try {
+      const audited = await extractAndVerifyClaims(Number(activePOI), sentence);
+      if (audited.length > 0) {
+        setExtractedClaims(prev => {
+          const filtered = prev.filter(p => !audited.some(a => a.description === p.description));
+          return [...filtered, ...audited];
+        });
+      }
+    } catch (e) {
+      console.error("Auto-verification failed for sentence:", sentence, e);
+    }
   };
 
   const getCombinedText = () => {
@@ -533,10 +561,18 @@ export function LiveASR() {
           <div className="card-premium flex flex-col justify-between min-h-[450px] relative overflow-hidden bg-white dark:bg-zinc-900">
             <div>
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-zinc-800 pb-4 mb-6">
-                <h3 className="text-xs font-black uppercase tracking-widest text-slate-400 flex items-center gap-2">
-                  <Activity className="h-4 w-4 text-indigo-500" />
-                  VAA Vocal Ingestion Queue
-                </h3>
+                <div className="flex items-center gap-3">
+                  <h3 className="text-xs font-black uppercase tracking-widest text-slate-400 flex items-center gap-2">
+                    <Activity className="h-4 w-4 text-indigo-500" />
+                    VAA Vocal Ingestion Queue
+                  </h3>
+                  {isRecording && selectedPOI && (
+                    <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-rose-500/10 text-rose-500 border border-rose-500/20 shadow-[0_0_10px_rgba(244,63,94,0.15)] animate-pulse">
+                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                      Live OSINT Auditing
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-4">
                   <span className="text-[10px] font-mono text-slate-400 font-semibold">
                     Words: {getCombinedText() ? getCombinedText().split(/\s+/).length : 0} | Chars: {getCombinedText().length}
