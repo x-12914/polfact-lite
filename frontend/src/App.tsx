@@ -102,6 +102,8 @@ function App() {
             <Route path="analyzer" element={<VideoAnalyzer />} />
             <Route path="vaa" element={<LiveASR />} />
             <Route path="watchman" element={<MonitoringConsole />} />
+            <Route path="live-asr" element={<Navigate to="/vaa" replace />} />
+            <Route path="site-monitor" element={<Navigate to="/watchman" replace />} />
             <Route path="admin" element={<Admin />} />
             <Route 
               path="settings" 
