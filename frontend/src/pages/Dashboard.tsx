@@ -309,7 +309,7 @@ export function Dashboard() {
                 ))
               ) : (
                 <div className="py-24 text-center text-slate-400 dark:text-slate-500 italic text-sm">
-                  No autonomous audits crawled yet. Go to **Site Monitor** to start a scan cycle!
+                  No autonomous audits crawled yet. Go to **Watchman** to start a scan cycle!
                 </div>
               )
             )}

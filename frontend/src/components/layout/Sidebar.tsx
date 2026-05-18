@@ -32,13 +32,13 @@ interface SidebarProps {
 
 const baseNavigation: NavItem[] = [
   { name: 'Console', description: 'Real-time overview', href: '/dashboard', icon: LayoutDashboard },
-  { name: 'Live ASR', description: 'Real-time Mic Ingestion', href: '/live-asr', icon: Mic, roles: ['user', 'journalist', 'admin'] },
+  { name: 'VAA', description: 'Vocal Ingestion & Audit', href: '/vaa', icon: Mic, roles: ['user', 'journalist', 'admin'] },
   { name: 'Subjects', description: 'Persona Intelligence', href: '/pois', icon: UserIcon, roles: ['user', 'journalist', 'admin'] },
   { name: 'Claims', description: 'Fact Verification', href: '/claims', icon: FileCheck, roles: ['user', 'journalist', 'admin'] },
   { name: 'Sources', description: 'Evidence Archive', href: '/sources', icon: Database, roles: ['user', 'journalist', 'admin'] },
   { name: 'Media Box', description: 'Signal Processing', href: '/submissions', icon: Upload, roles: ['journalist', 'admin'] },
   { name: 'DF Analyzer', description: 'AI Video Analysis', href: '/analyzer', icon: Scan, roles: ['user', 'journalist', 'admin'] },
-  { name: 'Site Monitor', description: 'Autonomous Site Audits', href: '/site-monitor', icon: ShieldAlert, roles: ['journalist', 'admin'] },
+  { name: 'Watchman', description: 'Autonomous Site Audits', href: '/watchman', icon: ShieldAlert, roles: ['journalist', 'admin'] },
 ];
 
 const journalistNavigation: NavItem[] = [

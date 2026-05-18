@@ -100,8 +100,8 @@ function App() {
             <Route path="sources" element={<Sources />} />
             <Route path="pictures" element={<Pictures />} />
             <Route path="analyzer" element={<VideoAnalyzer />} />
-            <Route path="live-asr" element={<LiveASR />} />
-            <Route path="site-monitor" element={<MonitoringConsole />} />
+            <Route path="vaa" element={<LiveASR />} />
+            <Route path="watchman" element={<MonitoringConsole />} />
             <Route path="admin" element={<Admin />} />
             <Route 
               path="settings" 

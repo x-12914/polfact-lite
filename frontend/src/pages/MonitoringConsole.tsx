@@ -160,10 +160,10 @@ export function MonitoringConsole() {
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
           <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white uppercase tracking-wider border-l-4 border-indigo-500 pl-4 py-1">
-            Autonomous Monitoring & Verification
+            Watchman Autonomous Site Auditing
           </h1>
           <p className="mt-1 text-slate-500 dark:text-slate-400 font-medium">
-            Pillars 1, 3, and 5: Automated site ingestion, NLP claim extraction, and serp verification grids.
+            Watchman Module: Whitelisted domain monitoring, autonomous web scraping, and OSINT factual analysis.
           </p>
         </div>
       </div>

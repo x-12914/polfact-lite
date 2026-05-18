@@ -13,7 +13,7 @@ import {
   FileCheck,
   AlertCircle
 } from 'lucide-react';
-import { getPOIs, createClaim, analyzeClaim } from '../services/api';
+import { getPOIs, createClaim, analyzeClaim, extractAndVerifyClaims } from '../services/api';
 import type { POI } from '../services/api';
 import { cn } from '../utils/cn';
 
@@ -28,6 +28,7 @@ export function LiveASR() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisResult, setAnalysisResult] = useState<any>(null);
   const [isSupported, setIsSupported] = useState(true);
+  const [extractedClaims, setExtractedClaims] = useState<any[]>([]);
 
   // Audio references
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -187,6 +188,7 @@ export function LiveASR() {
     setTranscript('');
     setInterimTranscript('');
     setAnalysisResult(null);
+    setExtractedClaims([]);
 
     const rec = new SpeechRecognition();
     rec.continuous = true;
@@ -270,22 +272,42 @@ export function LiveASR() {
   const handleAIAnalysisScan = async () => {
     const fullText = (transcript + ' ' + interimTranscript).trim();
     if (!fullText) {
-      alert("ASR transcript is empty. Record some audio first.");
+      alert("VAA transcript is empty. Record some audio first.");
+      return;
+    }
+    if (!selectedPOI) {
+      alert("Please select a Persona Subject to audit these claims under.");
       return;
     }
 
     setIsAnalyzing(true);
+    setAnalysisResult(null);
+    setExtractedClaims([]);
     try {
-      // 1. Submit claim to DB first
-      const claim = await handleRegisterClaim();
-      if (!claim) return;
-
-      // 2. Call OpenAI analyzer on claim
-      const analysis = await analyzeClaim(fullText, claim.id);
-      setAnalysisResult(analysis);
+      const audited = await extractAndVerifyClaims(Number(selectedPOI), fullText);
+      setExtractedClaims(audited);
+      
+      if (audited.length > 0) {
+        const falseClaim = audited.find(c => c.status === 'unfulfilled');
+        if (falseClaim) {
+          setAnalysisResult({
+            status: 'unfulfilled',
+            confidence: falseClaim.confidence,
+            ai_insight: `ALERT: False speaker statement detected! "${falseClaim.description}" - Insight: ${falseClaim.ai_insight}`
+          });
+        } else {
+          setAnalysisResult({
+            status: audited[0].status,
+            confidence: audited[0].confidence,
+            ai_insight: audited[0].ai_insight
+          });
+        }
+      } else {
+        alert("No explicit factual election claims were detected in this transcript.");
+      }
     } catch (e) {
-      console.error("AI deep analysis failed:", e);
-      alert("Factual validation engine failed to scan this transcript.");
+      console.error("VAA bulk verification scan failed:", e);
+      alert("VAA validation engine failed to scan this transcript.");
     } finally {
       setIsAnalyzing(false);
     }
@@ -295,10 +317,82 @@ export function LiveASR() {
     setTranscript('');
     setInterimTranscript('');
     setAnalysisResult(null);
+    setExtractedClaims([]);
   };
 
   const getCombinedText = () => {
     return (transcript + ' ' + interimTranscript).trim();
+  };
+
+  const renderHighlightedTranscript = () => {
+    let text = transcript;
+    
+    if (!text && !interimTranscript) {
+      return (
+        <div className="flex flex-col items-center justify-center py-20 text-center opacity-30">
+          <Mic className="h-12 w-12 text-slate-400 mb-4 animate-bounce" />
+          <p className="text-xs font-black uppercase tracking-widest text-slate-500">
+            Mic standby. Press Activate Capture to stream VAA signals.
+          </p>
+        </div>
+      );
+    }
+
+    let elements: React.ReactNode[] = [text];
+    
+    extractedClaims.forEach((claim, idx) => {
+      const quote = claim.sources?.[0]?.content?.replace(/^Exact Vocal Quote:\s*"/, '').replace(/"$/, '') || claim.description;
+      if (!quote || quote.length < 5) return;
+      
+      const newElements: React.ReactNode[] = [];
+      elements.forEach(el => {
+        if (typeof el !== 'string') {
+          newElements.push(el);
+          return;
+        }
+        
+        const parts = el.split(quote);
+        if (parts.length > 1) {
+          parts.forEach((part, pIdx) => {
+            if (pIdx > 0) {
+              const highlightClass = 
+                claim.status === 'unfulfilled' 
+                  ? "bg-rose-500/20 text-rose-500 border border-rose-500/30 px-1.5 py-0.5 rounded font-black shadow-[0_0_12px_rgba(244,63,94,0.2)] animate-pulse inline-block" 
+                  : claim.status === 'partial'
+                  ? "bg-amber-500/20 text-amber-500 border border-amber-500/30 px-1.5 py-0.5 rounded font-black inline-block"
+                  : "bg-emerald-500/20 text-emerald-500 border border-emerald-500/30 px-1.5 py-0.5 rounded font-black inline-block";
+              
+              newElements.push(
+                <span 
+                  key={`${idx}-${pIdx}`} 
+                  className={highlightClass} 
+                  title={`Claim: "${claim.description}"\nVerdict: ${claim.status.toUpperCase()}\nInsight: ${claim.ai_insight}`}
+                >
+                  {quote}
+                </span>
+              );
+            }
+            if (part) {
+              newElements.push(part);
+            }
+          });
+        } else {
+          newElements.push(el);
+        }
+      });
+      elements = newElements;
+    });
+
+    return (
+      <p>
+        {elements}
+        {interimTranscript && (
+          <span className="text-indigo-500 dark:text-indigo-400 italic bg-indigo-500/5 px-1 rounded animate-pulse">
+            {interimTranscript}
+          </span>
+        )}
+      </p>
+    );
   };
 
   return (
@@ -307,10 +401,10 @@ export function LiveASR() {
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
           <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white uppercase tracking-wider border-l-4 border-indigo-500 pl-4 py-1">
-            Live Ingestion & ASR Console
+            Vocal Analysis & Auditing (VAA)
           </h1>
           <p className="mt-1 text-slate-500 dark:text-slate-400 font-medium">
-            Real-time election intelligence capturing and live audio translation signals.
+            Real-time election intelligence capturing, speaker voice profiling, and live factual auditing.
           </p>
         </div>
       </div>
@@ -321,7 +415,7 @@ export function LiveASR() {
           <div>
             <h4 className="font-bold text-sm uppercase tracking-wider">Browser Speech API Unsupported</h4>
             <p className="text-xs font-medium mt-1 leading-relaxed">
-              Your current web browser does not support native HTML5 Speech Recognition APIs. For the best real-time ASR experience (supporting Hausa, Yoruba, Igbo, Pidgin), please load Fact Checker AI inside **Google Chrome, Microsoft Edge, or Safari**.
+              Your current web browser does not support native HTML5 Speech Recognition APIs. For the best VAA real-time experience (supporting Hausa, Yoruba, Igbo, Pidgin), please load Fact Checker AI inside **Google Chrome, Microsoft Edge, or Safari**.
             </p>
           </div>
         </div>
@@ -433,7 +527,7 @@ export function LiveASR() {
           </div>
         </div>
 
-        {/* Live ASR Output and Downstream actions */}
+        {/* VAA Vocal Output and Downstream actions */}
         <div className="lg:col-span-2 space-y-6">
           {/* Live Transcript box */}
           <div className="card-premium flex flex-col justify-between min-h-[450px] relative overflow-hidden bg-white dark:bg-zinc-900">
@@ -441,7 +535,7 @@ export function LiveASR() {
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-zinc-800 pb-4 mb-6">
                 <h3 className="text-xs font-black uppercase tracking-widest text-slate-400 flex items-center gap-2">
                   <Activity className="h-4 w-4 text-indigo-500" />
-                  ASR Real-Time Transcript Queue
+                  VAA Vocal Ingestion Queue
                 </h3>
                 <div className="flex items-center gap-4">
                   <span className="text-[10px] font-mono text-slate-400 font-semibold">
@@ -460,23 +554,7 @@ export function LiveASR() {
 
               {/* Text Output display */}
               <div className="rounded-2xl border border-slate-200/60 dark:border-zinc-800/80 bg-slate-50 dark:bg-zinc-950 p-6 min-h-[260px] max-h-[300px] overflow-y-auto font-medium text-slate-700 dark:text-slate-200 leading-relaxed scrollbar-custom text-sm">
-                {getCombinedText() ? (
-                  <p>
-                    {transcript}
-                    {interimTranscript && (
-                      <span className="text-indigo-500 dark:text-indigo-400 italic bg-indigo-500/5 px-1 rounded animate-pulse">
-                        {interimTranscript}
-                      </span>
-                    )}
-                  </p>
-                ) : (
-                  <div className="flex flex-col items-center justify-center py-20 text-center opacity-30">
-                    <Mic className="h-12 w-12 text-slate-400 mb-4 animate-bounce" />
-                    <p className="text-xs font-black uppercase tracking-widest text-slate-500">
-                      Mic standby. Press Activate Capture to stream.
-                    </p>
-                  </div>
-                )}
+                {renderHighlightedTranscript()}
               </div>
             </div>
 
@@ -560,6 +638,57 @@ export function LiveASR() {
           )}
         </div>
       </div>
+
+      {extractedClaims.length > 0 && (
+        <div className="card-premium p-6 sm:p-8 space-y-6 bg-slate-900/40 border-slate-800 animate-in slide-in-from-bottom duration-500 mt-8">
+          <h4 className="text-xs font-black uppercase tracking-widest text-slate-400 flex items-center gap-2">
+            <FileCheck className="h-4 w-4 text-indigo-500" />
+            Extracted Vocal Audit Feed ({extractedClaims.length} statements detected)
+          </h4>
+          
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {extractedClaims.map((claim, idx) => (
+              <div 
+                key={claim.id || idx} 
+                className={cn(
+                  "p-5 rounded-2xl border transition-all hover:scale-[1.01] duration-300",
+                  claim.status === 'unfulfilled' 
+                    ? "bg-rose-500/5 border-rose-500/20 text-rose-200" 
+                    : claim.status === 'partial'
+                    ? "bg-amber-500/5 border-amber-500/20 text-amber-200"
+                    : "bg-emerald-500/5 border-emerald-500/20 text-emerald-200"
+                )}
+              >
+                <div className="flex items-center justify-between gap-4 mb-3">
+                  <span className={cn(
+                    "text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded border",
+                    claim.status === 'unfulfilled' ? "bg-rose-500/10 border-rose-500/20 text-rose-400" :
+                    claim.status === 'partial' ? "bg-amber-500/10 border-amber-500/20 text-amber-400" :
+                    "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
+                  )}>
+                    {claim.status}
+                  </span>
+                  <span className="text-[10px] font-mono font-bold text-slate-400">
+                    Conf: {(claim.confidence * 100).toFixed(0)}%
+                  </span>
+                </div>
+                
+                <p className="text-xs font-black text-slate-800 dark:text-slate-100 leading-relaxed mb-2 uppercase tracking-wide">
+                  Claim: "{claim.description}"
+                </p>
+                
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400 italic mb-3">
+                  Quote: "{claim.sources?.[0]?.content?.replace(/^Exact Vocal Quote:\s*"/, '').replace(/"$/, '') || claim.description}"
+                </p>
+                
+                <div className="pt-3 border-t border-slate-200/10 dark:border-slate-800/40 text-[11px] font-medium text-slate-600 dark:text-slate-300 leading-relaxed">
+                  <span className="font-bold text-indigo-400">AI Insight:</span> {claim.ai_insight}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

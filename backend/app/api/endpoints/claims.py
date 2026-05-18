@@ -1,4 +1,4 @@
-from typing import Any, Optional
+from typing import Any, Optional, List, Dict
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 from app.api import deps
@@ -7,6 +7,7 @@ from app.schemas.poi import PaginatedResponse
 from app.schemas.response import ResponseModel
 from app.services import claim as claim_service
 from app.models.claim import ClaimStatus
+from app.services.monitoring import _extract_claims_from_text, _verify_claim_autonomously
 
 router = APIRouter()
 
@@ -54,3 +55,56 @@ def clear_claim_evidence(*, db: Session = Depends(deps.get_db), id: int, current
     if not claim:
         raise HTTPException(status_code=404, detail="Claim not found")
     return ResponseModel(data=claim, message="All evidence cleared")
+
+@router.post("/extract-and-verify", response_model=ResponseModel[List[Claim]])
+def extract_and_verify_claims(
+    *,
+    db: Session = Depends(deps.get_db),
+    payload: Dict[str, Any],
+    current_user: Any = Depends(deps.get_current_journalist)
+) -> Any:
+    poi_id = payload.get("poi_id")
+    transcript = payload.get("transcript")
+    if not poi_id or not transcript:
+        raise HTTPException(status_code=400, detail="Missing poi_id or transcript")
+        
+    extracted = _extract_claims_from_text(transcript)
+    created_claims = []
+    
+    for item in extracted:
+        claim_text = item.get("text")
+        quote = item.get("quote")
+        if not claim_text:
+            continue
+            
+        verification = _verify_claim_autonomously(claim_text)
+        
+        from app.models.claim import Claim as ClaimModel
+        db_claim = ClaimModel(
+            poi_id=poi_id,
+            description=claim_text,
+            status=ClaimStatus(verification.get("status", "ongoing")),
+            confidence=float(verification.get("confidence", 0.5)),
+            ai_insight=verification.get("ai_insight", f"Auto-verified from speech quote: '{quote}'")
+        )
+        db.add(db_claim)
+        db.commit()
+        db.refresh(db_claim)
+        
+        from app.models.source import Source as SourceModel
+        from app.models.source import SourceType
+        db_source = SourceModel(
+            claim_id=db_claim.id,
+            type=SourceType.MEDIA,
+            title="VAA Speech Capture",
+            content=f"Exact Vocal Quote: \"{quote}\"",
+            credibility_score=1.0,
+            tags=["VAA", "Live Auditing"]
+        )
+        db.add(db_source)
+        db.commit()
+        
+        claim_obj = claim_service.get_claim(db, id=db_claim.id)
+        created_claims.append(claim_obj)
+        
+    return ResponseModel(data=created_claims, message=f"Extracted and audited {len(created_claims)} claims.")

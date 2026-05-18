@@ -215,6 +215,11 @@ export const analyzeClaim = async (description: string, claimId: number) => {
   return data.data;
 };
 
+export const extractAndVerifyClaims = async (poiId: number, transcript: string): Promise<Claim[]> => {
+  const { data } = await api.post<ResponseModel<Claim[]>>('/claims/extract-and-verify', { poi_id: poiId, transcript });
+  return data.data;
+};
+
 export const clearClaimEvidence = async (claimId: number) => {
   const { data } = await api.delete<ResponseModel<any>>(`/claims/${claimId}/clear-evidence`);
   return data.data;
