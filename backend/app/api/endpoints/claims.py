@@ -92,6 +92,20 @@ def extract_and_verify_claims(
         if not claim_text:
             continue
             
+        # Check if we already have this claim registered for this POI to prevent duplicate storage
+        from app.models.claim import Claim as ClaimModel
+        from sqlalchemy import func
+        import logging
+        logger = logging.getLogger("app.api.claims")
+        
+        existing_claim = db.query(ClaimModel).filter(
+            ClaimModel.poi_id == poi_id,
+            func.lower(func.trim(ClaimModel.description)) == func.lower(func.trim(claim_text))
+        ).first()
+        if existing_claim:
+            logger.info(f"Skipping duplicate claim storage for POI {poi_id}: '{claim_text}'")
+            continue
+            
         verification = _verify_claim_autonomously(claim_text, subject_context=subject_context)
         
         from app.models.claim import Claim as ClaimModel

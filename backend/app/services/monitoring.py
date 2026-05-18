@@ -224,9 +224,13 @@ def run_monitoring_scan(db: Session) -> Dict[str, Any]:
                 if not link or not title:
                     continue
                     
-                # 2. Check if we already audited this article URL
-                existing = db.query(MonitoredArticle).filter(MonitoredArticle.url == link).first()
+                # 2. Check if we already audited this article URL or Title to prevent replicate domain syncs
+                existing = db.query(MonitoredArticle).filter(
+                    (MonitoredArticle.url == link) | 
+                    (func.lower(func.trim(MonitoredArticle.title)) == func.lower(func.trim(title)))
+                ).first()
                 if existing:
+                    logger.info(f"Skipping replicate audited article (URL/Title matched): '{title}'")
                     continue
                     
                 # 3. Scrape full content using Jina
@@ -238,6 +242,7 @@ def run_monitoring_scan(db: Session) -> Dict[str, Any]:
                 # 4. Extract claims and direct quotes from text
                 extracted_raw = _extract_claims_from_text(content)
                 verified_claims = []
+                seen_claims = set()
                 
                 # 5. Run autonomous cross-referencing and validation for each claim
                 for c in extracted_raw:
@@ -245,6 +250,12 @@ def run_monitoring_scan(db: Session) -> Dict[str, Any]:
                     quote = c.get("quote")
                     if not claim_text:
                         continue
+                        
+                    # Prevent replicate/duplicate claims within the same article text
+                    norm_text = claim_text.strip().lower()
+                    if norm_text in seen_claims:
+                        continue
+                    seen_claims.add(norm_text)
                         
                     logger.info(f"Autonomous verifying claim: '{claim_text}'")
                     verification = _verify_claim_autonomously(claim_text, subject_context=f"News Article Title: {title}")

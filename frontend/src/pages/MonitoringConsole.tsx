@@ -62,6 +62,7 @@ export function MonitoringConsole() {
   // Scan states
   const [isScanning, setIsScanning] = useState(false);
   const [scanMessage, setScanMessage] = useState('');
+  const [isAutonomous, setIsAutonomous] = useState(false);
 
   // Expanded articles tracker
   const [expandedArticles, setExpandedArticles] = useState<Record<number, boolean>>({});
@@ -147,6 +148,27 @@ export function MonitoringConsole() {
     }
   };
 
+  // Autonomous Interval Effect: Starts a new cycle every 10 minutes (600,000 ms)
+  useEffect(() => {
+    let intervalId: any = null;
+    
+    if (isAutonomous) {
+      // Trigger audit immediately on toggle ON
+      handleTriggerScan();
+      
+      // Setup interval to start a new audit cycle every 10 minutes
+      intervalId = setInterval(() => {
+        handleTriggerScan();
+      }, 10 * 60 * 1000);
+    }
+    
+    return () => {
+      if (intervalId) {
+        clearInterval(intervalId);
+      }
+    };
+  }, [isAutonomous]);
+
   const toggleExpand = (id: number) => {
     setExpandedArticles(prev => ({
       ...prev,
@@ -175,10 +197,35 @@ export function MonitoringConsole() {
           <div className="card-premium relative overflow-hidden bg-[#020617] border-slate-800 text-white p-6 sm:p-8">
             <div className="absolute top-[-10%] right-[-10%] w-[50%] h-[50%] bg-indigo-500/10 blur-[60px] pointer-events-none" />
 
-            <h3 className="text-xs font-black uppercase tracking-widest text-slate-400 mb-6 flex items-center gap-2">
-              <Cpu className="h-4 w-4 text-indigo-400 animate-pulse" />
-              Autonomous Audit Control
-            </h3>
+            <div className="flex items-center justify-between border-b border-slate-800 pb-4 mb-6 relative z-10">
+              <h3 className="text-xs font-black uppercase tracking-widest text-slate-400 flex items-center gap-2">
+                <Cpu className="h-4 w-4 text-indigo-400 animate-pulse" />
+                Autonomous Audit Control
+              </h3>
+              
+              <label className="relative inline-flex items-center cursor-pointer select-none">
+                <input 
+                  type="checkbox" 
+                  checked={isAutonomous}
+                  onChange={(e) => setIsAutonomous(e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-9 h-5 bg-slate-800 rounded-full peer peer-focus:outline-none peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-slate-400 peer-checked:after:bg-indigo-400 after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all dark:border-zinc-700 peer-checked:bg-indigo-600/30 peer-checked:border peer-checked:border-indigo-500/50"></div>
+                <span className="ml-2 text-[9px] font-black uppercase tracking-wider text-slate-400 peer-checked:text-indigo-400 transition-colors">
+                  Auto Mode
+                </span>
+              </label>
+            </div>
+
+            {isAutonomous && (
+              <div className="mb-6 p-4 rounded-2xl bg-indigo-500/5 border border-indigo-500/20 text-indigo-300 flex items-center gap-3 relative z-10 animate-pulse">
+                <Clock className="h-5 w-5 text-indigo-400 shrink-0" />
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-wider leading-none">Auto-Audit Active</p>
+                  <p className="text-[9px] font-medium text-slate-400 mt-1.5 leading-relaxed">System is running a new autonomous crawl and verification scan every 10 minutes.</p>
+                </div>
+              </div>
+            )}
 
             {isScanning ? (
               <div className="space-y-4 text-center py-6 relative z-10">

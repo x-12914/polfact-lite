@@ -341,8 +341,18 @@ export function LiveASR() {
       const audited = await extractAndVerifyClaims(Number(activePOI), sentence, history);
       if (audited.length > 0) {
         setExtractedClaims(prev => {
-          const filtered = prev.filter(p => !audited.some(a => a.description === p.description));
-          return [...filtered, ...audited];
+          const combined = [...prev, ...audited];
+          // Perform full deduplication to avoid replicate claims being stored or displayed
+          const unique: any[] = [];
+          const seen = new Set();
+          for (const item of combined) {
+            const normalized = item.description.trim().toLowerCase();
+            if (!seen.has(normalized)) {
+              seen.add(normalized);
+              unique.push(item);
+            }
+          }
+          return unique;
         });
       }
     } catch (e) {
