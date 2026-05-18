@@ -220,11 +220,13 @@ export function LiveASR() {
       
       if (finalStr) {
         const sentence = finalStr.trim();
-        setTranscript(prev => (prev + ' ' + finalStr).trim());
-        
-        if (sentence.split(/\s+/).length >= 5) {
-          triggerAutoVerification(sentence);
-        }
+        setTranscript(prev => {
+          const nextTranscript = (prev + ' ' + finalStr).trim();
+          if (sentence.split(/\s+/).length >= 5) {
+            triggerAutoVerification(sentence, nextTranscript);
+          }
+          return nextTranscript;
+        });
       }
       setInterimTranscript(interimStr);
     };
@@ -331,12 +333,12 @@ export function LiveASR() {
     setExtractedClaims([]);
   };
 
-  const triggerAutoVerification = async (sentence: string) => {
+  const triggerAutoVerification = async (sentence: string, history: string) => {
     const activePOI = selectedPOIRef.current;
     if (!activePOI) return;
 
     try {
-      const audited = await extractAndVerifyClaims(Number(activePOI), sentence);
+      const audited = await extractAndVerifyClaims(Number(activePOI), sentence, history);
       if (audited.length > 0) {
         setExtractedClaims(prev => {
           const filtered = prev.filter(p => !audited.some(a => a.description === p.description));

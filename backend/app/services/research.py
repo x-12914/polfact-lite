@@ -94,7 +94,7 @@ def analyze_research_content(text: str, focus_entity: Optional[str] = None) -> D
     
     try:
         response = client.chat.completions.create(
-            model="gpt-3.5-turbo",
+            model="gpt-4o-mini",
             messages=[{"role": "system", "content": "You are a factual research assistant."},
                       {"role": "user", "content": prompt}],
             response_format={ "type": "json_object" }

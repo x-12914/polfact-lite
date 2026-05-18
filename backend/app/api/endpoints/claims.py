@@ -65,8 +65,23 @@ def extract_and_verify_claims(
 ) -> Any:
     poi_id = payload.get("poi_id")
     transcript = payload.get("transcript")
+    history = payload.get("history")
     if not poi_id or not transcript:
         raise HTTPException(status_code=400, detail="Missing poi_id or transcript")
+        
+    # Fetch Monitored Subject (POI) metadata for search query resolution context
+    from app.models.poi import POI as POIModel
+    poi = db.query(POIModel).filter(POIModel.id == poi_id).first()
+    
+    # Construct a highly rich context block combining the Subject and the recent conversation history
+    context_parts = []
+    if poi:
+        context_parts.append(f"Monitored Subject: {poi.name} ({poi.description or ''})")
+    if history:
+        # Keep only the last 1000 characters of history to avoid token bloat
+        context_parts.append(f"Recent Speech History: ... {history[-1000:]}")
+        
+    subject_context = " | ".join(context_parts) if context_parts else None
         
     extracted = _extract_claims_from_text(transcript)
     created_claims = []
@@ -77,7 +92,7 @@ def extract_and_verify_claims(
         if not claim_text:
             continue
             
-        verification = _verify_claim_autonomously(claim_text)
+        verification = _verify_claim_autonomously(claim_text, subject_context=subject_context)
         
         from app.models.claim import Claim as ClaimModel
         db_claim = ClaimModel(

@@ -87,7 +87,7 @@ def _extract_claims_from_text(text: str) -> List[Dict[str, str]]:
     """
     try:
         response = client.chat.completions.create(
-            model="gpt-3.5-turbo",
+            model="gpt-4o-mini",
             messages=[{"role": "system", "content": "You are a professional election news fact-extractor."},
                       {"role": "user", "content": prompt}],
             response_format={ "type": "json_object" }
@@ -98,38 +98,72 @@ def _extract_claims_from_text(text: str) -> List[Dict[str, str]]:
         logger.error(f"Failed to extract claims using OpenAI: {e}")
         return []
 
-def _verify_claim_autonomously(claim_text: str) -> Dict[str, Any]:
-    # 1. Google search this claim for evidence
-    search_results = _search_web_internal(claim_text, num_results=3)
-    
-    # 2. Gather context
-    context_str = ""
-    for idx, res in enumerate(search_results):
-        context_str += f"{idx+1}. TITLE: {res['title']}\n"
-        context_str += f"   LINK: {res['link']}\n"
-        context_str += f"   SNIPPET: {res['snippet']}\n\n"
-        
+def _verify_claim_autonomously(claim_text: str, subject_context: str = None) -> Dict[str, Any]:
     if not settings.OPENAI_API_KEY:
         return {
             "status": "ongoing",
             "confidence": 0.5,
             "ai_insight": "OpenAI API Key not configured. Auto-verifying standby."
         }
-        
+
     client = OpenAI(api_key=settings.OPENAI_API_KEY.strip())
-    prompt = f"""
-    You are Fact Checker AI Verification Core. Verify this claim statement based ONLY on the compiled search result snippets.
     
-    CLAIM STATEMENT:
+    # 1. Resolve search query context if a subject context is supplied (resolves generic pronouns)
+    search_query = claim_text
+    if subject_context:
+        try:
+            optim_prompt = f"""
+            Translate this claim statement into a highly optimized Google search query.
+            Resolve generic pronouns (like "he", "she", "the candidate", "the president", "the government") using the provided Monitored Subject context.
+            
+            CLAIM: "{claim_text}"
+            MONITORED SUBJECT CONTEXT: "{subject_context}"
+            
+            Return ONLY the raw optimized Google search query string, nothing else. Do not include markdown quotes.
+            """
+            optim_resp = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[{"role": "user", "content": optim_prompt}],
+                max_tokens=60,
+                temperature=0.0
+            )
+            resolved = optim_resp.choices[0].message.content.strip().strip('"').strip("'")
+            if resolved:
+                search_query = resolved
+                logger.info(f"Optimized Serp query: '{search_query}' (original: '{claim_text}')")
+        except Exception as query_e:
+            logger.error(f"Failed to optimize search query: {query_e}")
+
+    # 2. Google search this claim for evidence using the resolved search query
+    search_results = _search_web_internal(search_query, num_results=3)
+    
+    # 3. Gather context
+    context_str = ""
+    for idx, res in enumerate(search_results):
+        context_str += f"{idx+1}. TITLE: {res['title']}\n"
+        context_str += f"   LINK: {res['link']}\n"
+        context_str += f"   SNIPPET: {res['snippet']}\n\n"
+        
+    prompt = f"""
+    You are Fact Checker AI Verification Core. Verify the following claim statement.
+    Use BOTH your extensive historical and current pre-trained knowledge AND the compiled search result snippets provided below to arrive at the absolute factual truth.
+    
+    If the search snippets do not contain enough explicit info, rely on your own high-fidelity pre-trained knowledge to determine the verdict. Do not call a claim unfulfilled simply because it is missing in the search snippets if your own parametric knowledge confirms it is true (e.g. general geographic, historical, or major political office facts).
+    
+    CLAIM STATEMENT TO AUDIT:
     "{claim_text}"
     
-    SEARCH RESULT SNIPPETS:
+    SEARCH RESULT EVIDENCE SNIPPETS:
     {context_str if context_str else "No search results returned."}
     
     Your task:
-    1. Select a verdict status strictly from: fulfilled (true), partial (misleading/partially true), unfulfilled (false/fake news), ongoing (needs more info).
+    1. Select a verdict status strictly from:
+       - fulfilled: The claim is factually true and supported.
+       - partial: The claim is partially true, misleading, or missing context.
+       - unfulfilled: The claim is factually false, fake news, or heavily contradicted.
+       - ongoing: The claim is currently unprovable or undergoing active investigation.
     2. Provide a confidence float rating between 0.0 and 1.0.
-    3. Generate a concise 2-sentence fact-checking review explanation (AI Insight).
+    3. Generate a concise 2-sentence fact-checking review explanation (AI Insight). Be highly accurate, objective, and clear.
     
     Return strictly as a JSON object:
     {{
@@ -140,7 +174,7 @@ def _verify_claim_autonomously(claim_text: str) -> Dict[str, Any]:
     """
     try:
         response = client.chat.completions.create(
-            model="gpt-3.5-turbo",
+            model="gpt-4o-mini",
             messages=[{"role": "system", "content": "You are a professional fact-checker."},
                       {"role": "user", "content": prompt}],
             response_format={ "type": "json_object" }
@@ -213,7 +247,7 @@ def run_monitoring_scan(db: Session) -> Dict[str, Any]:
                         continue
                         
                     logger.info(f"Autonomous verifying claim: '{claim_text}'")
-                    verification = _verify_claim_autonomously(claim_text)
+                    verification = _verify_claim_autonomously(claim_text, subject_context=f"News Article Title: {title}")
                     
                     verified_claims.append({
                         "text": claim_text,
