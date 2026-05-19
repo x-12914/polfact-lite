@@ -379,3 +379,166 @@ def delete_media(*, db: Session = Depends(deps.get_db), id: int, current_user: A
         raise HTTPException(status_code=404, detail="Media not found")
     media_service.delete_media(db, id=id)
     return ResponseModel(data=None, message="Media deleted")
+
+
+def _fact_check_video_background(media_id: int, file_path: str, poi_id: int):
+    """
+    Background worker that converts video, transcribes, extracts claims,
+    and runs pronoun-resolved OSINT fact checking on each claim.
+    """
+    db = SessionLocal()
+    try:
+        import openai
+        import speech_recognition as sr
+        from app.models.poi import POI as POIModel
+        from app.models.claim import Claim as ClaimModel, ClaimStatus
+        from app.models.source import Source as SourceModel, SourceType
+        from app.services.monitoring import _extract_claims_from_text, _verify_claim_autonomously
+        from sqlalchemy import func
+
+        media_obj = db.query(MediaModel).filter_by(id=media_id).first()
+        if not media_obj:
+            return
+
+        # 1. Convert video/audio to WAV for SpeechRecognition
+        wav_path = file_path + ".wav"
+        try:
+            try:
+                from moviepy import VideoFileClip, AudioFileClip
+            except ImportError:
+                from moviepy.editor import VideoFileClip, AudioFileClip
+            
+            if file_path.lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+                clip = VideoFileClip(file_path)
+                clip.audio.write_audiofile(wav_path, codec='pcm_s16le')
+                clip.close()
+            else:
+                clip = AudioFileClip(file_path)
+                clip.write_audiofile(wav_path, codec='pcm_s16le')
+                clip.close()
+        except Exception as e:
+            logger.error(f"Media conversion failed: {e}")
+            media_obj.transcription_status = "error: extraction"
+            db.commit()
+            return
+
+        # 2. Transcribe using SpeechRecognition (Google Free API)
+        try:
+            recognizer = sr.Recognizer()
+            with sr.AudioFile(wav_path) as source:
+                audio_data = recognizer.record(source)
+                transcript = recognizer.recognize_google(audio_data)
+        except Exception as e:
+            logger.error(f"SpeechRecognition failed: {e}")
+            media_obj.transcription_status = "error: transcription"
+            db.commit()
+            return
+
+        # Save transcription to media object
+        media_obj.transcription_text = transcript
+        media_obj.transcription_status = "completed"
+        db.commit()
+
+        # 3. Retrieve POI context to resolve pronouns/subjects
+        poi = db.query(POIModel).filter(POIModel.id == poi_id).first()
+        poi_context = f"Monitored Subject: {poi.name} ({poi.description or ''})" if poi else None
+
+        # 4. Extract claims and direct quotes using GPT-4o-mini
+        extracted = _extract_claims_from_text(transcript)
+        seen_claims = set()
+
+        # 5. Verify each extracted claim and save it to the DB
+        for item in extracted:
+            claim_text = item.get("text")
+            quote = item.get("quote")
+            if not claim_text:
+                continue
+
+            # Prevent duplicate claims in the same session
+            norm_text = claim_text.strip().lower()
+            if norm_text in seen_claims:
+                continue
+            seen_claims.add(norm_text)
+
+            # Skip duplicate claims in the DB for this POI
+            existing_claim = db.query(ClaimModel).filter(
+                ClaimModel.poi_id == poi_id,
+                func.lower(func.trim(ClaimModel.description)) == func.lower(func.trim(claim_text))
+            ).first()
+            if existing_claim:
+                continue
+
+            # Run dynamic OSINT verification
+            verification = _verify_claim_autonomously(claim_text, subject_context=poi_context)
+
+            # Save the verified claim in the database
+            db_claim = ClaimModel(
+                poi_id=poi_id,
+                description=claim_text,
+                status=ClaimStatus(verification.get("status", "ongoing")),
+                confidence=float(verification.get("confidence", 0.5)),
+                ai_insight=verification.get("ai_insight", f"Extracted from speech video quote: '{quote}'")
+            )
+            db.add(db_claim)
+            db.commit()
+            db.refresh(db_claim)
+
+            # Link the source and save reference to the uploaded video file
+            db_source = SourceModel(
+                claim_id=db_claim.id,
+                type=SourceType.MEDIA,
+                title=f"Video Upload Segment - {poi.name if poi else 'Speaker'}",
+                content=f"Exact Vocal Quote: \"{quote}\"",
+                credibility_score=0.95
+            )
+            db.add(db_source)
+            db.commit()
+
+        # Cleanup wav
+        if os.path.exists(wav_path):
+            os.remove(wav_path)
+
+    except Exception as e:
+        logger.error(f"Background video fact check error: {e}")
+    finally:
+        db.close()
+
+
+@router.post("/fact-check-video", response_model=ResponseModel[Media], status_code=status.HTTP_201_CREATED)
+async def fact_check_video(
+    *,
+    db: Session = Depends(deps.get_db),
+    file: UploadFile = File(...),
+    poi_id: int = Form(...),
+    current_user: Any = Depends(deps.get_current_journalist),
+    background_tasks: BackgroundTasks,
+) -> Any:
+    """Upload a video and fact-check what was said by the speaker using the provided context."""
+    upload_dir = settings.UPLOAD_DIR
+    os.makedirs(upload_dir, exist_ok=True)
+
+    ext = os.path.splitext(file.filename)[1].lower()
+    filename = f"{uuid.uuid4()}{ext}"
+    file_path = os.path.join(upload_dir, filename)
+
+    with open(file_path, "wb") as f:
+        content = await file.read()
+        f.write(content)
+
+    # Validate media type (should be video or audio)
+    video_exts = {'.mp4', '.avi', '.mov', '.mkv', '.webm', '.mp3', '.wav', '.m4a', '.ogg'}
+    if ext not in video_exts:
+        raise HTTPException(status_code=400, detail="Unsupported media format. Please upload video or audio.")
+
+    from app.schemas.media import MediaCreate
+    media_in = MediaCreate(
+        file_url=f"/{upload_dir}/{filename}",
+        type=MediaType.VIDEO if ext in {'.mp4', '.avi', '.mov', '.mkv', '.webm'} else MediaType.AUDIO,
+        transcription_status="processing"
+    )
+    media_obj = media_service.create_media(db, obj_in=media_in)
+
+    # Schedule background transcription and OSINT fact-checking task
+    background_tasks.add_task(_fact_check_video_background, media_obj.id, file_path, poi_id)
+
+    return ResponseModel(data=media_obj, message="Video fact-checking pipeline initialized.")
