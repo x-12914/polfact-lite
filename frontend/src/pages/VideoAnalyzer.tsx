@@ -37,6 +37,11 @@ export function VideoAnalyzer() {
   const [pois, setPois] = useState<POI[]>([]);
   const [selectedPoi, setSelectedPoi] = useState<string>('');
 
+  // Custom Separate Scan states
+  const [contextType, setContextType] = useState<'poi' | 'separate'>('poi');
+  const [customContext, setCustomContext] = useState<string>('');
+  const [separatePoiId, setSeparatePoiId] = useState<number | null>(null);
+
   // Tab 1: Deepfake states
   const [dfFile, setDfFile] = useState<File | null>(null);
   const [dfMediaId, setDfMediaId] = useState<number | null>(null);
@@ -57,9 +62,17 @@ export function VideoAnalyzer() {
     const loadPois = async () => {
       try {
         const data = await getPOIs();
-        setPois(data);
-        if (data.length > 0) {
-          setSelectedPoi(data[0].id.toString());
+        // Filter out "Separate Scan" POI from monitored dropdown lists
+        const filtered = data.filter(p => p.name !== 'Separate Scan');
+        setPois(filtered);
+        
+        const sepPoi = data.find(p => p.name === 'Separate Scan');
+        if (sepPoi) {
+          setSeparatePoiId(sepPoi.id);
+        }
+
+        if (filtered.length > 0) {
+          setSelectedPoi(filtered[0].id.toString());
         }
       } catch (e) {
         console.error("Failed to load POIs:", e);
@@ -103,9 +116,23 @@ export function VideoAnalyzer() {
           if (media.transcription_status === 'completed') {
             setTranscript(media.transcription_text || '');
             
-            // Retrieve all verified claims associated with this Subject to render
-            if (selectedPoi) {
-              const claims = await getClaims(Number(selectedPoi));
+            // Retrieve all verified claims associated with this Subject/Scan to render
+            let activePoiId = Number(selectedPoi);
+            if (contextType === 'separate') {
+              let targetPoiId = separatePoiId;
+              if (!targetPoiId) {
+                const latestPois = await getPOIs();
+                const found = latestPois.find(p => p.name === 'Separate Scan');
+                if (found) {
+                  targetPoiId = found.id;
+                  setSeparatePoiId(found.id);
+                }
+              }
+              activePoiId = targetPoiId || 0;
+            }
+
+            if (activePoiId) {
+              const claims = await getClaims(activePoiId);
               // Render claims relevant to this POI session
               setExtractedClaims(claims);
             }
@@ -121,7 +148,7 @@ export function VideoAnalyzer() {
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [fcStatus, fcMediaId, selectedPoi]);
+  }, [fcStatus, fcMediaId, selectedPoi, contextType, separatePoiId]);
 
   // Deepfake upload helpers
   const handleDfDrag = (e: React.DragEvent) => {
@@ -191,10 +218,12 @@ export function VideoAnalyzer() {
   };
 
   const handleFcAnalyze = async () => {
-    if (!fcFile || !selectedPoi) return;
+    if (!fcFile) return;
+    if (contextType === 'poi' && !selectedPoi) return;
     setFcStatus('uploading');
     try {
-      const res = await factCheckVideo(fcFile, Number(selectedPoi));
+      const poiIdToSend = contextType === 'poi' ? Number(selectedPoi) : 0;
+      const res = await factCheckVideo(fcFile, poiIdToSend, contextType === 'separate' ? customContext : undefined);
       setFcMediaId(res.id);
       setFcStatus('processing');
     } catch (error) {
@@ -417,13 +446,13 @@ export function VideoAnalyzer() {
             </div>
           ) : (
             /* ==================== TAB 2: AI VOCAL FACT-CHECKER ==================== */
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 mt-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 mt-6 items-stretch">
               
               {/* Left Settings & Upload Deck (5 Columns) */}
-              <div className="lg:col-span-5 space-y-6">
+              <div className="lg:col-span-5 flex flex-col space-y-6">
                 
                 {/* Speaker Selector Card */}
-                <div className="card-premium relative overflow-hidden bg-[#020617] border-slate-800 text-white p-6">
+                <div className="card-premium relative overflow-hidden bg-[#020617] border-slate-800 text-white p-6 flex-shrink-0">
                   <div className="absolute top-[-10%] right-[-10%] w-[40%] h-[40%] bg-indigo-500/10 blur-[50px] pointer-events-none" />
                   
                   <h3 className="text-xs font-black uppercase tracking-widest text-slate-400 mb-4 flex items-center gap-2 relative z-10">
@@ -431,38 +460,92 @@ export function VideoAnalyzer() {
                     Speaker Identity & Context
                   </h3>
 
+                  {/* Context Type Toggle Selector */}
+                  <div className="flex border border-slate-850 p-1 bg-slate-950/80 rounded-xl mb-4 relative z-10">
+                    <button
+                      type="button"
+                      onClick={() => setContextType('poi')}
+                      className={cn(
+                        "flex-1 py-1.5 rounded-lg font-black uppercase tracking-widest text-[9px] transition-all duration-300",
+                        contextType === 'poi'
+                          ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/10"
+                          : "text-slate-400 hover:text-slate-200"
+                      )}
+                    >
+                      Link Monitored Subject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setContextType('separate')}
+                      className={cn(
+                        "flex-1 py-1.5 rounded-lg font-black uppercase tracking-widest text-[9px] transition-all duration-300",
+                        contextType === 'separate'
+                          ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/10"
+                          : "text-slate-400 hover:text-slate-200"
+                      )}
+                    >
+                      Separate Scan
+                    </button>
+                  </div>
+
                   <div className="space-y-4 relative z-10">
-                    <div>
-                      <label htmlFor="poi-select" className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                        Monitored Subject (POI)
-                      </label>
-                      <select
-                        id="poi-select"
-                        value={selectedPoi}
-                        onChange={(e) => setSelectedPoi(e.target.value)}
-                        disabled={fcStatus === 'uploading' || fcStatus === 'processing'}
-                        className="w-full rounded-xl bg-slate-900 border border-slate-800 text-slate-200 py-3 px-4 text-xs font-black uppercase tracking-wider focus:outline-none focus:border-indigo-500/80 transition-colors disabled:opacity-40"
-                      >
-                        {pois.map((poi) => (
-                          <option key={poi.id} value={poi.id}>
-                            {poi.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    
-                    {selectedPoi && pois.length > 0 && (
-                      <div className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-850 text-[10px] font-medium text-slate-400 leading-relaxed">
-                        <span className="font-bold text-indigo-400 uppercase tracking-widest block mb-1">Active Context Resolution Profile:</span>
-                        {pois.find(p => p.id.toString() === selectedPoi)?.description || "Context initialized."}
-                      </div>
+                    {contextType === 'poi' ? (
+                      <>
+                        <div>
+                          <label htmlFor="poi-select" className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
+                            Monitored Subject (POI)
+                          </label>
+                          <select
+                            id="poi-select"
+                            value={selectedPoi}
+                            onChange={(e) => setSelectedPoi(e.target.value)}
+                            disabled={fcStatus === 'uploading' || fcStatus === 'processing'}
+                            className="w-full rounded-xl bg-slate-900 border border-slate-800 text-slate-200 py-3 px-4 text-xs font-black uppercase tracking-wider focus:outline-none focus:border-indigo-500/80 transition-colors disabled:opacity-40"
+                          >
+                            {pois.map((poi) => (
+                              <option key={poi.id} value={poi.id}>
+                                {poi.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        
+                        {selectedPoi && pois.length > 0 && (
+                          <div className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-850 text-[10px] font-medium text-slate-400 leading-relaxed">
+                            <span className="font-bold text-indigo-400 uppercase tracking-widest block mb-1">Active Context Resolution Profile:</span>
+                            {pois.find(p => p.id.toString() === selectedPoi)?.description || "Context initialized."}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          <label htmlFor="custom-context" className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
+                            Custom Scan Context / Topic (Optional)
+                          </label>
+                          <textarea
+                            id="custom-context"
+                            rows={2}
+                            value={customContext}
+                            onChange={(e) => setCustomContext(e.target.value)}
+                            disabled={fcStatus === 'uploading' || fcStatus === 'processing'}
+                            placeholder="e.g. Political speech addressing green energy transition and carbon taxing..."
+                            className="w-full rounded-xl bg-slate-900 border border-slate-800 text-slate-200 py-2.5 px-4 text-xs font-medium placeholder:text-slate-600 focus:outline-none focus:border-indigo-500/80 transition-colors disabled:opacity-40 resize-none"
+                          />
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-850 text-[10px] font-medium text-slate-400 leading-relaxed">
+                          <span className="font-bold text-indigo-400 uppercase tracking-widest block mb-1">Separate Scan Profile:</span>
+                          Audio speech will be processed as its own standalone event. OSINT fact-checks will be resolved directly from the web and optional custom context.
+                        </div>
+                      </>
                     )}
                   </div>
                 </div>
 
                 {/* Upload Card */}
                 <div className={cn(
-                  "flex flex-col items-center justify-center border-2 border-dashed rounded-2xl p-8 transition-all duration-300 relative bg-slate-900/40 backdrop-blur-sm min-h-[300px]",
+                  "flex-1 flex flex-col items-center justify-center border-2 border-dashed rounded-2xl p-8 transition-all duration-300 relative bg-slate-900/40 backdrop-blur-sm",
                   fcDragActive ? "border-indigo-500 bg-indigo-500/10 shadow-[0_0_30px_rgba(99,102,241,0.2)]" : "border-slate-800 hover:border-indigo-500/50 hover:bg-slate-800/40",
                   (fcStatus === 'uploading' || fcStatus === 'processing') && "opacity-50 pointer-events-none"
                 )}

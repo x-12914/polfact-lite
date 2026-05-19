@@ -381,7 +381,7 @@ def delete_media(*, db: Session = Depends(deps.get_db), id: int, current_user: A
     return ResponseModel(data=None, message="Media deleted")
 
 
-def _fact_check_video_background(media_id: int, file_path: str, poi_id: int):
+def _fact_check_video_background(media_id: int, file_path: str, poi_id: int, custom_context: Optional[str] = None):
     """
     Background worker that converts video, transcribes, extracts claims,
     and runs pronoun-resolved OSINT fact checking on each claim.
@@ -441,7 +441,10 @@ def _fact_check_video_background(media_id: int, file_path: str, poi_id: int):
 
         # 3. Retrieve POI context to resolve pronouns/subjects
         poi = db.query(POIModel).filter(POIModel.id == poi_id).first()
-        poi_context = f"Monitored Subject: {poi.name} ({poi.description or ''})" if poi else None
+        if poi and poi.name == "Separate Scan":
+            poi_context = f"Context/Topic: {custom_context}" if custom_context else None
+        else:
+            poi_context = f"Monitored Subject: {poi.name} ({poi.description or ''})" if poi else None
 
         # 4. Extract claims and direct quotes using GPT-4o-mini
         extracted = _extract_claims_from_text(transcript)
@@ -510,6 +513,7 @@ async def fact_check_video(
     db: Session = Depends(deps.get_db),
     file: UploadFile = File(...),
     poi_id: int = Form(...),
+    custom_context: Optional[str] = Form(None),
     current_user: Any = Depends(deps.get_current_journalist),
     background_tasks: BackgroundTasks,
 ) -> Any:
@@ -538,7 +542,21 @@ async def fact_check_video(
     )
     media_obj = media_service.create_media(db, obj_in=media_in)
 
+    # If separate scan, resolve to the special POI
+    if poi_id == 0:
+        from app.models.poi import POI as POIModel
+        poi = db.query(POIModel).filter(POIModel.name == "Separate Scan").first()
+        if not poi:
+            poi = POIModel(
+                name="Separate Scan",
+                description="General non-subject associated media fact-checking and separate scans."
+            )
+            db.add(poi)
+            db.commit()
+            db.refresh(poi)
+        poi_id = poi.id
+
     # Schedule background transcription and OSINT fact-checking task
-    background_tasks.add_task(_fact_check_video_background, media_obj.id, file_path, poi_id)
+    background_tasks.add_task(_fact_check_video_background, media_obj.id, file_path, poi_id, custom_context)
 
     return ResponseModel(data=media_obj, message="Video fact-checking pipeline initialized.")

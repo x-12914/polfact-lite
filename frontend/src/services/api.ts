@@ -353,10 +353,13 @@ export const getDeepfakeStatus = async (mediaId: number): Promise<any> => {
   return data.data;
 };
 
-export const factCheckVideo = async (file: File, poiId: number): Promise<any> => {
+export const factCheckVideo = async (file: File, poiId: number, customContext?: string): Promise<any> => {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('poi_id', poiId.toString());
+  if (customContext) {
+    formData.append('custom_context', customContext);
+  }
   const { data } = await api.post<ResponseModel<any>>('/media/fact-check-video', formData);
   return data.data;
 };
