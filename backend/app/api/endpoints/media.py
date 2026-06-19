@@ -20,6 +20,50 @@ from app.models.media import Media as MediaModel
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
+# Allowed upload extensions, grouped by resulting media type.
+IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.gif', '.webp'}
+VIDEO_EXTS = {'.mp4', '.avi', '.mov', '.mkv', '.webm'}
+AUDIO_EXTS = {'.mp3', '.wav', '.m4a', '.ogg', '.flac'}
+PDF_EXTS = {'.pdf'}
+ALLOWED_MEDIA_EXTS = IMAGE_EXTS | VIDEO_EXTS | AUDIO_EXTS | PDF_EXTS
+
+
+async def _save_upload(file: UploadFile, allowed_exts: set) -> tuple:
+    """
+    Validate extension, stream the upload to disk in chunks (bounded memory),
+    and enforce the configured max size. Returns (file_path, filename, ext).
+    """
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in allowed_exts:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported file type '{ext or 'unknown'}'.",
+        )
+
+    upload_dir = settings.UPLOAD_DIR
+    os.makedirs(upload_dir, exist_ok=True)
+    filename = f"{uuid.uuid4()}{ext}"
+    file_path = os.path.join(upload_dir, filename)
+
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    size = 0
+    try:
+        with open(file_path, "wb") as f:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail=f"File exceeds the {settings.MAX_UPLOAD_SIZE_MB} MB limit.",
+                    )
+                f.write(chunk)
+    except HTTPException:
+        if os.path.exists(file_path):
+            os.remove(file_path)
+        raise
+
+    return file_path, filename, ext
+
 
 def _transcribe_media_background(media_id: int, file_path: str):
     """
@@ -320,33 +364,18 @@ async def upload_media(
     background_tasks: BackgroundTasks,
 ) -> Any:
     """Upload a media file. Video/audio files will be transcribed in the background."""
+    file_path, filename, ext = await _save_upload(file, ALLOWED_MEDIA_EXTS)
     upload_dir = settings.UPLOAD_DIR
-    os.makedirs(upload_dir, exist_ok=True)
-
-    ext = os.path.splitext(file.filename)[1].lower()
-    filename = f"{uuid.uuid4()}{ext}"
-    file_path = os.path.join(upload_dir, filename)
-
-    with open(file_path, "wb") as f:
-        content = await file.read()
-        f.write(content)
 
     # Determine media type
-    image_exts = {'.jpg', '.jpeg', '.png', '.gif', '.webp'}
-    video_exts = {'.mp4', '.avi', '.mov', '.mkv', '.webm'}
-    audio_exts = {'.mp3', '.wav', '.m4a', '.ogg', '.flac'}
-    pdf_exts = {'.pdf'}
-
-    if ext in image_exts:
+    if ext in IMAGE_EXTS:
         media_type = MediaType.IMAGE
-    elif ext in video_exts:
+    elif ext in VIDEO_EXTS:
         media_type = MediaType.VIDEO
-    elif ext in audio_exts:
+    elif ext in AUDIO_EXTS:
         media_type = MediaType.AUDIO
-    elif ext in pdf_exts:
+    else:  # ext in PDF_EXTS (already validated by _save_upload)
         media_type = MediaType.PDF
-    else:
-        media_type = MediaType.IMAGE  # fallback
 
     from app.schemas.media import MediaCreate
     media_in = MediaCreate(
@@ -365,7 +394,12 @@ async def upload_media(
 
 
 @router.get("/{id}", response_model=ResponseModel[Media])
-def get_media(*, db: Session = Depends(deps.get_db), id: int) -> Any:
+def get_media(
+    *,
+    db: Session = Depends(deps.get_db),
+    id: int,
+    current_user: Any = Depends(deps.get_current_user),
+) -> Any:
     media = media_service.get_media(db, id=id)
     if not media:
         raise HTTPException(status_code=404, detail="Media not found")
@@ -518,26 +552,13 @@ async def fact_check_video(
     background_tasks: BackgroundTasks,
 ) -> Any:
     """Upload a video and fact-check what was said by the speaker using the provided context."""
+    file_path, filename, ext = await _save_upload(file, VIDEO_EXTS | AUDIO_EXTS)
     upload_dir = settings.UPLOAD_DIR
-    os.makedirs(upload_dir, exist_ok=True)
-
-    ext = os.path.splitext(file.filename)[1].lower()
-    filename = f"{uuid.uuid4()}{ext}"
-    file_path = os.path.join(upload_dir, filename)
-
-    with open(file_path, "wb") as f:
-        content = await file.read()
-        f.write(content)
-
-    # Validate media type (should be video or audio)
-    video_exts = {'.mp4', '.avi', '.mov', '.mkv', '.webm', '.mp3', '.wav', '.m4a', '.ogg'}
-    if ext not in video_exts:
-        raise HTTPException(status_code=400, detail="Unsupported media format. Please upload video or audio.")
 
     from app.schemas.media import MediaCreate
     media_in = MediaCreate(
         file_url=f"/{upload_dir}/{filename}",
-        type=MediaType.VIDEO if ext in {'.mp4', '.avi', '.mov', '.mkv', '.webm'} else MediaType.AUDIO,
+        type=MediaType.VIDEO if ext in VIDEO_EXTS else MediaType.AUDIO,
         transcription_status="processing"
     )
     media_obj = media_service.create_media(db, obj_in=media_in)

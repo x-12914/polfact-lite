@@ -14,12 +14,29 @@ backend/polfact.db
 # Media/Uploads
 backend/uploads/
 frontend/public/uploads/
+*.mp4
+*.mov
+*.avi
+*.mkv
 
 # Node
 node_modules/
 dist/
 coverage/
 .next/
+
+# Build / TS cache
+*.tsbuildinfo
+
+# Scratch / experiments / saved pages
+scratch/
+tmp/
+*.download
+Fact Checker AI - Election Intelligence*
+
+# Secrets / keys
+*secret*.txt
+reality defender*.txt
 
 # IDEs
 .vscode/
